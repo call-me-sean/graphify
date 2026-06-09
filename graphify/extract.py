@@ -1247,14 +1247,23 @@ def _resolve_js_import_target(raw: str, str_path: str) -> "tuple[str, Path | Non
     return _make_id(module_name), None
 
 
-def _file_node_id(path: Path, root: Path | None = None) -> str:
-    """Return the graph node id for a file path, relative to root when possible."""
+def _lookup_file_node_id(path: Path, root: Path | None = None) -> str:
+    """Return the canonical file-node id for an extracted path.
+
+    v0.8.35 normalizes file nodes to the skill.md spec form via the top-level
+    `_file_node_id(rel_path)` helper. Lua post-processing runs after that remap,
+    so this helper must resolve to the same canonical IDs instead of reviving
+    the old absolute-path-derived form.
+    """
     if root is not None:
         try:
-            return _make_id(str(path.relative_to(root)))
+            return _file_node_id(path.relative_to(root))
         except ValueError:
-            pass
-    return _make_id(str(path))
+            try:
+                return _file_node_id(path.resolve().relative_to(root))
+            except ValueError:
+                pass
+    return _file_node_id(path)
 
 
 def _iter_lua_requires(path: Path) -> list[tuple[str, int]]:
@@ -8209,13 +8218,13 @@ def _resolve_cross_file_lua_imports(
     seen: set[tuple[str, str, str]] = set()
 
     for path in lua_paths:
-        src_nid = _file_node_id(path, root)
+        src_nid = _lookup_file_node_id(path, root)
         source_file = str(path)
         for raw, line in _iter_lua_requires(path):
             resolved = _resolve_lua_module_path(raw, path, root, logical_paths, resolved_to_logical)
             if resolved is None:
                 continue
-            tgt_nid = _file_node_id(resolved, root)
+            tgt_nid = _lookup_file_node_id(resolved, root)
             if src_nid == tgt_nid:
                 continue
             key = (src_nid, tgt_nid, "imports_from")
